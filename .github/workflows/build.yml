@@ -1,0 +1,89 @@
+
+name: Build Neon Ronin Web
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Find and extract project
+        shell: bash
+        run: |
+          mapfile -t ZIPS < <(find . -maxdepth 1 -type f -iname "*.zip")
+
+          if [ "${#ZIPS[@]}" -ne 1 ]; then
+            echo "ERROR: Debe existir exactamente un ZIP en la raíz."
+            exit 1
+          fi
+
+          mkdir -p project
+          unzip -q "${ZIPS[0]}" -d project
+
+          PROJECT_FILE=$(find project -name project.godot -print -quit)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: No se encontró project.godot."
+            exit 1
+          fi
+
+          echo "PROJ=$(dirname "$PROJECT_FILE")" >> "$GITHUB_ENV"
+
+      - name: Setup Godot export templates
+        run: |
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mkdir -p "$HOME/.config"
+
+          if [ "$HOME" != "/root" ]; then
+            cp -a /root/.local/share/godot/export_templates/4.3.stable \
+              "$HOME/.local/share/godot/export_templates/"
+            cp -a /root/.config/godot "$HOME/.config/"
+          fi
+
+      - name: Import project
+        run: |
+          godot --headless --editor --path "$PROJ" --quit
+
+      - name: Export Web
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/build/web"
+
+          godot --headless --path "$PROJ" \
+            --export-release "Web" \
+            "$GITHUB_WORKSPACE/build/web/index.html"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+        
