@@ -1,0 +1,73 @@
+
+name: Build Neon Ronin Web
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+env:
+  GODOT_VERSION: "4.3"
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    container: barichello/godot-ci:4.3
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descomprimir proyecto
+        run: |
+          ZIP=$(find . -maxdepth 1 -name "*.zip" -print -quit)
+
+          if [ -z "$ZIP" ]; then
+            echo "No se encontró el ZIP en la raíz."
+            exit 1
+          fi
+
+          unzip -q "$ZIP" -d src
+
+          P=$(dirname "$(find src -name project.godot -print -quit)")
+
+          if [ ! -f "$P/export_presets.cfg" ]; then
+            echo "No se encontró export_presets.cfg"
+            exit 1
+          fi
+
+          echo "PROJ=$P" >> "$GITHUB_ENV"
+
+      - name: Exportar Web
+        run: |
+          mkdir -p "$PROJ/build/web"
+
+          godot --headless \
+            --path "$PROJ" \
+            --export-release "Web" \
+            "$PROJ/build/web/index.html"
+
+          test -f "$PROJ/build/web/index.html"
+
+          echo "WEBDIR=$PROJ/build/web" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ env.WEBDIR }}
+
+  deploy:
+    needs: web
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        
